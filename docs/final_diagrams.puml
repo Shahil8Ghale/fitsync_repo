@@ -1,0 +1,191 @@
+' ====================================================================
+' DIAGRAM 1: FINAL CLASS DIAGRAM (Matches Final Code in fitsync_repo)
+' Paste each @startuml ... @enduml block into https://www.plantuml.com/plantuml/uml
+' ====================================================================
+
+@startuml FitSync_Final_Class_Diagram
+skinparam classAttributeIconSize 0
+skinparam packageStyle rectangle
+
+package "data_repository" {
+  class User {
+    - _name : str
+    - _email : str
+    + importCalendar(gateway, ics_content : str) : List<CalendarEvent>
+  }
+
+  class CalendarEvent {
+    - _id : Optional<int>
+    - _title : str
+    - _startTime : datetime
+    - _endTime : datetime
+    + getDuration() : int
+    + getStartTime() : datetime
+    + getEndTime() : datetime
+  }
+
+  class DataRepository {
+    - _db_path : str
+    + add_event(event : CalendarEvent) : int
+    + delete_event(event_id : int) : void
+    + get_all_events() : List<CalendarEvent>
+    + get_events_for_date(target_date : date) : List<CalendarEvent>
+    + save_workout_session(session : WorkoutSession) : int
+    + get_workout_sessions_for_date(target_date : date) : List<WorkoutSession>
+    + mark_session_completed(session_id : int) : void
+  }
+}
+
+package "schedule_service" {
+  class ScheduleManager {
+    - _repository : DataRepository
+    + scheduleRoutine(template : RoutineTemplate, date : datetime) : Dict
+    - _find_conflict(proposed_start : datetime, duration_minutes : int) : Optional<CalendarEvent>
+    - _find_nearest_available_slot(requested_dt : datetime, duration_minutes : int) : Optional<datetime>
+  }
+
+  class WorkoutSession {
+    - _id : Optional<int>
+    - _scheduledTime : datetime
+    - _isCompleted : bool
+    - _template_name : str
+    - _duration_minutes : int
+    + {static} create(date : datetime, template_name : str, duration_minutes : int) : WorkoutSession
+    + markCompleted() : void
+    + reschedule(newTime : datetime) : bool
+  }
+}
+
+package "routine_generator" {
+  class RoutineTemplate {
+    - _templateName : str
+    - _difficulty : str
+    - _duration_minutes : int
+    - _exercises : List<Exercise>
+    + get_muscle_groups() : List<str>
+    + generateWeeklyPlan(start_date : datetime) : List<WorkoutSession>
+  }
+
+  class Exercise {
+    - _name : str
+    - _targetedMuscleGroup : str
+    - _sets : int
+    - _reps : int
+  }
+}
+
+package "external_gateway" {
+  class ExternalCalendarGateway {
+    - _api_key : str
+    + parse_ics_events(ics_content : str) : List<CalendarEvent>
+    + sync_google_calendar_api() : str
+  }
+}
+
+User "1" --> "0..*" CalendarEvent : manages
+User "1" --> "0..*" WorkoutSession : attends
+User "1" --> "1..*" RoutineTemplate : selects
+User ..> ExternalCalendarGateway : imports via
+ScheduleManager --> DataRepository : queries/saves
+ScheduleManager ..> RoutineTemplate : uses
+ScheduleManager ..> WorkoutSession : creates
+RoutineTemplate "1" *-- "1..*" Exercise : contains
+DataRepository ..> CalendarEvent : persists
+DataRepository ..> WorkoutSession : persists
+@enduml
+
+
+' ====================================================================
+' DIAGRAM 2: FINAL ARCHITECTURE DIAGRAM (Updated to Match Final Code)
+' ====================================================================
+
+@startuml FitSync_Final_Architecture_Diagram
+package "FitSync System (Python / Flask)" {
+  [WebUI
+(web_ui/)] as UI
+  [ScheduleService
+(schedule_service/)] as SS
+  [RoutineGenerator
+(routine_generator/)] as RG
+  [ExternalCalendarGateway
+(external_gateway/)] as EG
+  [DataRepository
+(data_repository/)] as DR
+  database "SQLite DB
+(fitsync.db)" as DB
+}
+
+cloud "External Sources" {
+  [Local .ics File
+(Implemented)] as ICS
+  [Google/Apple Calendar API
+(Stubbed)] as API
+}
+
+UI ..> SS : schedules & logs
+UI ..> RG : loads templates
+UI ..> DR : reads/manages events
+UI ..> EG : uploads .ics
+SS ..> DR : queries day events &
+saves sessions
+SS ..> RG : reads template duration
+DR --> DB : SQLite SQL
+EG ..> ICS : parses VEVENTs
+EG ..> API : future sync stub
+@enduml
+
+
+' ====================================================================
+' DIAGRAM 3: FINAL SEQUENCE DIAGRAM (Core Use Case - Matches Actual Code)
+' ====================================================================
+
+@startuml FitSync_Final_Sequence_Diagram
+actor "Busy Student" as User
+participant "ui : WebUI" as UI
+participant "manager : ScheduleManager" as SM
+participant "repo : DataRepository" as DR
+participant "event : CalendarEvent" as EV
+participant "session : WorkoutSession" as WS
+
+User -> UI : POST /schedule (template_name, date, time)
+activate UI
+UI -> SM : scheduleRoutine(template, requested_dt)
+activate SM
+
+SM -> DR : get_events_for_date(date)
+activate DR
+DR --> SM : events[]
+deactivate DR
+
+loop For each event in day's events
+  SM -> EV : getStartTime()
+  EV --> SM : event_start
+  SM -> EV : getEndTime()
+  EV --> SM : event_end
+end
+
+SM -> DR : get_workout_sessions_for_date(date)
+activate DR
+DR --> SM : existing_sessions[]
+deactivate DR
+
+alt No Conflict
+  SM -> WS : create(date, template_name, duration)
+  activate WS
+  WS --> SM : session
+  deactivate WS
+  SM -> DR : save_workout_session(session)
+  activate DR
+  DR --> SM : session_id
+  deactivate DR
+  SM --> UI : {success: True, session_id, elapsed_ms}
+  UI --> User : Display Green Confirmation & Updated List
+else Conflict Detected
+  SM -> SM : _find_nearest_available_slot(date, duration)
+  SM --> UI : {success: False, conflict_event, suggested_time}
+  UI --> User : Display Conflict Alert & "Accept Alternate Time" Button
+end
+
+deactivate SM
+deactivate UI
+@enduml
